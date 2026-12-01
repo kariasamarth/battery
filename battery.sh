@@ -93,7 +93,8 @@ Usage:
     eg: battery maintain 70-80        # maintain between 70-80%
     eg: battery maintain stop
     note: on macOS 27 (and newer firmware) charging is limited through the macOS charge limit, which only
-          supports 80-100%, drains the battery to the limit by itself and maintains a range at its upper bound
+          supports 80-100% and maintains a range at its upper bound. Use --force-discharge to drain a battery
+          that sits above the limit, not every Mac's firmware does that by itself
 
   battery maintain VOLTAGE[${voltage_min}V-${voltage_max}V,stop] (HYSTERESIS[${voltage_hyst_min}V-${voltage_hyst_max}V])
     reboot-persistent battery level maintenance: keep battery at a certain voltage (not available on macOS 27)
@@ -262,8 +263,10 @@ function smc_write_hex() {
 # On that firmware charging is limited through macOS's own charge limit (System Settings > Battery > Charge
 # Limit). PowerUIAgent exposes it to unprivileged clients via the private PowerUI framework, which we reach
 # through the stock JavaScript for Automation runtime (osascript) so no extra binary and no sudo is needed.
-# The firmware enforces the limit (also during sleep and across reboots) and drains a battery that sits above
-# the limit down to it by itself, so no polling loop is needed to keep the level.
+# The firmware enforces the limit (also during sleep and across reboots), so no polling loop is needed to keep
+# the level. Some firmware also drains a battery that sits above the limit down to it (observed on an M1 Pro),
+# other firmware just stops charging (observed on an M4 Air), so --force-discharge cuts the adapter until the
+# limit is reached.
 #
 # Limitations of this method:
 # - the firmware only accepts limits between 80% and 100% (100% means "no limit")
@@ -1078,7 +1081,13 @@ if [[ "$action" == "maintain_synchronous" ]]; then
 
 	# Check if the user requested that the battery maintenance first discharge to the desired level
 	if [[ "$charge_control_method" == "native" && "$subsetting" == "--force-discharge" ]]; then
-		log "Not triggering discharge, the macOS charge limit drains the battery to $upper_bound% by itself"
+		# Not every Mac's firmware drains to the macOS charge limit by itself (an M4 MacBook Air on macOS 27.2
+		# just stops charging and stays at 100%), so cut the adapter until the limit is reached. The macOS
+		# charge limit holds the battery at its upper bound, so discharge to that instead of the lower bound.
+		discharge_target="$upper_bound"
+		log "Triggering discharge to $discharge_target before enabling the macOS charge limit"
+		BATTERY_HELPER_MODE=1 $battery_binary discharge "$discharge_target"
+		log "Discharge pre battery-maintenance complete, continuing to battery maintenance loop"
 	elif [[ "$subsetting" == "--force-discharge" ]]; then
 		# Before we start maintaining the battery level, first discharge to the target level
 		discharge_target="$lower_bound"
@@ -1237,6 +1246,11 @@ if [[ "$action" == "maintain" ]]; then
 	if test -f "$pidfile"; then
 		log "Killing old maintain process at $(cat $pidfile)"
 		pid=$(cat "$pidfile" 2>/dev/null)
+		# Also kill its children (e.g. a pre-maintenance 'discharge' helper), which would otherwise keep running
+		# on their own after their parent is gone
+		if [[ "$pid" =~ ^[0-9]+$ ]]; then
+			pkill -P "$pid" &>/dev/null
+		fi
 		kill $pid &>/dev/null
 	fi
 

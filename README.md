@@ -160,7 +160,7 @@ macOS 27, and the firmware that ships with the macOS 26.7 / 15.8 updates, remove
 On such Macs `battery` detects this and controls charging through macOS's own charge limit (System Settings > Battery > Charge Limit) instead. The differences:
 
 - Limits below 80% are not possible, the firmware refuses them. `battery maintain 70` exits with an error, `battery maintain 70-80` is maintained at 80%.
-- The firmware handles the hysteresis and drains the battery to the limit by itself when it sits above it (while the Mac keeps running from the adapter), so `--force-discharge` and the app's "Allow force-discharging" setting have no effect, and ranges are held at their upper bound.
+- The firmware handles the hysteresis and ranges are held at their upper bound. Some firmware drains a battery that sits above the limit down to it by itself (observed on an M1 Pro), other firmware just stops charging and holds the current level (observed on an M4 MacBook Air), so `--force-discharge` cuts the adapter until the battery reaches the limit.
 - The limit is enforced by the firmware, also during sleep and across reboots.
 - Voltage based maintenance (`battery maintain 11.4V`) is not available.
 - `battery maintain stop` and `battery charging on` switch the macOS charge limit off, also if you had set one yourself in System Settings.
